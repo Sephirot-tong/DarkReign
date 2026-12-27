@@ -30,9 +30,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 #include <stdlib.h>
 #include <string.h>
-#if __MWERKS__
-    #include <string.h>
-#else
+#if !__MWERKS__ && !defined(__APPLE__)
     #include <malloc.h>
 #endif
 #include "hkeytab.h"

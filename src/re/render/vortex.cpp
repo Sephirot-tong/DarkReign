@@ -7,6 +7,7 @@
 
 #include "render/anim.h"
 #include "render/backbuf.h"
+#include "render/enhanced_visuals.h"
 #include "core/dk_globals.h"
 #include "audio/gamemsg.h"
 #include "core/genllist.h"
@@ -201,6 +202,7 @@ void VORTEX_Done() {
     spin_clock.reset();
     Graph_BmpDispose(&texture());
     GLL_Destroy(effects(), VORTEX_free);
+    effects() = nullptr;
 }
 
 void VORTEX_free(void* allocation) {
@@ -208,6 +210,7 @@ void VORTEX_free(void* allocation) {
 }
 
 int VORTEX_Create(PROJECTILE* projectile) {
+    if (::dk::enhanced_visuals) atmosphere::notify_vortex(projectile->x, projectile->y, projectile->id);
     Anim_SetupAnimIterator(&projectile->animation);
     auto* vortex = static_cast<VORTEX_EFFECT*>(dk_malloc(sizeof(VORTEX_EFFECT)));
     vortex->projectile = projectile;
@@ -242,6 +245,21 @@ void VORTEX_UpdateDisplay() {
             VortexSpinDelta(vortex->rotation, rotation_steps, original_data::vortex_pi)));
         GLL_Next(effects());
     }
+}
+
+std::size_t VORTEX_CollectVisuals(std::span<VortexVisual> output) {
+    const auto* list = effects();
+    if (!list) return 0;
+    std::size_t count = 0;
+    // Presentation does not change the simulation's list cursor or spin state.
+    for (auto* node = list->head; node && count < output.size(); node = node->next) {
+        const auto* vortex = static_cast<const VORTEX_EFFECT*>(node->data);
+        if (!vortex || vortex->remaining <= 0 || !std::isfinite(vortex->scale) || vortex->scale <= 0.f) continue;
+        const float center = original_data::vortex_center;
+        output[count++] = {vortex->x + center, vortex->y + center, vortex->scale,
+                           vortex->angle, vortex->remaining, vortex->projectile->id};
+    }
+    return count;
 }
 
 void VORTEX_UpdateDamage() {
@@ -312,7 +330,8 @@ void VORTEX_damage(VORTEX_EFFECT* vortex) {
             if (x < 1 || x >= map_width() || y < 1 || y >= map_height()) continue;
             if (add(multiply(dy, dy), multiply(dx, dx)) > radius_square) continue;
             auto* projectile = vortex->projectile;
-            ::dk::Weapon_DoDamage(x, y, projectile->type, projectile->team);
+            ::dk::Weapon_DoDamage(x, y, projectile->type, projectile->team,
+                                  ::dk::enhanced_visuals ? projectile : nullptr);
         }
     }
 }

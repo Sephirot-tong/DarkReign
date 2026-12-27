@@ -1,4 +1,6 @@
 /artifacts/
+/gog/
+/gog-unused/
 /runtime/
 __pycache__/
 /.codegraph/

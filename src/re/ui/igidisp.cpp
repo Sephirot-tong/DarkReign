@@ -29,6 +29,8 @@
 #include "render/cursor.h"
 #include "core/dk_globals.h"
 #include "sim/endcond.h"
+#include "render/enhanced_visuals.h"
+#include "render/enhanced_hud.h"
 #include "world/fog.h"
 #include "render/font.h"
 #include "audio/gamemsg.h"
@@ -1091,6 +1093,9 @@ void IGI_DisplayResourceBars() {
     line(left, mark, left + 16, mark, 15);
     if (mark < bottom - 1) line(left, add(mark, 1), left + 16, add(mark, 1), 0);
     IGI_VertBar(624 + layout.right_dx, 391 + layout.bottom_dy, 11, 83, displayed_resource, capacity, 26, nullptr);
+    if (::dk::enhanced_visuals)
+        hud::animate_meters(*Backbuf_GetBackbuffer(), left, bottom, displayed_tail > 0 ? bottom - level : 0,
+                            color, milliseconds());
 }
 
 void IGI_DisplayFlagMap(int label, int tile_x, int tile_y) {
@@ -1265,6 +1270,11 @@ void IGI_DoUnitBorder(UNIT* unit, std::uint8_t hovered) {
     center_x = add(sub(sub(sub(unit->pixel_x, mul(tile_view_x(), 24)), ::dk::view_subtile_offset.x), hotspot_x), width / 2);
     half_width = width / 2;
     top_y = add(sub(sub(sub(unit->pixel_y, mul(tile_view_y(), 24)), ::dk::view_subtile_offset.y), hotspot_y), 28);
+    if (::dk::enhanced_visuals) {
+        const auto offset = motion::offset(element);
+        center_x = add(center_x, offset.x);
+        top_y = add(top_y, offset.y);
+    }
     bottom_offset = add(height, 4);
     bar_half_width = mul(half_width / 3, 2);
     auto* label = ::dk::unit_highlight.label;
@@ -2100,6 +2110,8 @@ void IGI_SetShowBuildingExitPoint(bool show) {
 
 void IGI_DisplayMainViewDetail() {
     Fog_Display(local_team());
+    if (::dk::enhanced_visuals && message_clip() && !IGI_IsPopupWindowActive())
+        hud::draw_attack_alerts(*Backbuf_GetBackbuffer(), *message_clip(), view_x(), view_y(), milliseconds());
     if (::dk::igi_shared.current_operation == 1 && ::dk::igi_input.dragging) {
         const int anchor_x = sub(::dk::igi_selection_anchor_x, view_x());
         const int anchor_y = add(sub(::dk::igi_selection_anchor_y, view_y()), 32);
@@ -2278,8 +2290,11 @@ void IGI_UpdateGameView() {
     ::dk::Map_DisplayMapView();
     if (display_flags() & 0x80U) ::dk::Pathsrch_DebugShow();
     if (!::dk::Map_ReadyToDraw()) return;
+    if (::dk::enhanced_visuals)
+        motion::begin_frame(::dk::g_video_state == 4 || ::dk::tactics_run_options.paused ||
+                            (!::dk::NET_multiplay() && IGI_IsPopupWindowActive()));
     ::dk::Ovl_ProcessOverlaysOnScreen();
-    ::dk::Sortdisp_DisplayLists();
+    ::dk::Sortdisp_DisplayLists(local_team());
     ::dk::VORTEX_UpdateDisplay();
     if (display_flags() & 0x20U) IGI_DisplayGridOnMap();
     IGI_DisplayMainViewDetail();

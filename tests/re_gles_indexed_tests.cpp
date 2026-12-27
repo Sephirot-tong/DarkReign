@@ -1,6 +1,10 @@
 #include "core/dk_data.h"
+#include "core/dk_globals.h"
+#include "core/line.h"
 #include "platform/sdl_video_options.h"
 #include "platform/video_gl.h"
+#include "render/enhanced_visuals.h"
+#include "render/graph.h"
 #include "render/video.h"
 #include "render/video_display.h"
 #include "pixel_filter_fixture.h"
@@ -9,6 +13,9 @@
 #define SDL_USE_BUILTIN_OPENGL_DEFINITIONS
 #include <SDL_opengles2.h>
 #undef SDL_USE_BUILTIN_OPENGL_DEFINITIONS
+#include "world_shake_fixture.h"
+#include "bloom_trail_fixture.h"
+#include "blast_overlay_fixture.h"
 #include <dlfcn.h>
 
 #include <algorithm>
@@ -80,6 +87,7 @@ void test_indexed(HWND__* window) {
     std::array<PALETTEENTRY, 256> palette{};
     palette[0] = {35, 57, 91, 0};
     palette[1] = {175, 89, 15, 0};
+    palette[126] = {35, 75, 105, 0};
     palette[127] = {21, 107, 219, 0};
     palette[255] = {81, 163, 63, 0};
     const auto pack = [&](int index, int brightness) {
@@ -115,8 +123,94 @@ void test_indexed(HWND__* window) {
     flip(true);
     require(primary_address() == original, "Second flip did not restore original buffer storage");
 
-    palette[127] = {191, 83, 29, 0};
+    // The enhanced frame must still upload indices and preserve later UI pixels.
+    SetEnhancedVisuals(true);
+    require(Video_LockOffScreen() == 0, "Gameplay offscreen lock failed");
+    auto* world = Video_OffScreenPtr();
+    std::fill_n(world, width * height, std::uint8_t{127});
+    TILE_BITMAP bitmap{world, 0, width, height};
+    mist::FadeGrid fog;
+    constexpr std::array<std::uint8_t, 4> shroud{2, 2, 2, 2};
+    fog.update(2, 2, {0, 0, 2, 2}, shroud, 0.f);
+    visuals::capture_world(bitmap, {0, 0, 240, 144}, {{0, 0, 10, 6}, 0, 0}, &fog, 2.);
+    world[100 * width + 215] = 1;
     auto seq = frame.sequence;
+    require(Video_UnlockOffScreen() == 0 && Video_BlitOffScreen() == 0 && Video_FlipPages() == 0,
+            "Enhanced frame flip failed");
+    const auto dark = frame.pixels[0];
+    require(dark >= 0x040608U && dark <= 0x0B0D10U && (dark & 255U) <= 16,
+            "World pixel was not shrouded in true color");
+    expect(seq, {dark, pack(1, 5), pack(127, 5), pack(127, 5)}, 1, GL_NEAREST);
+    require(!visuals::has_composite_frame(), "Gameplay capture survived presentation");
+
+    // Exercise the real gameplay capture and light program over Indexed8.
+    constexpr std::uint8_t terrain_index = 126;
+    map_width() = map_height() = 32;
+    const auto previous_fog = fog_visibility_enabled, previous_shroud = fog_shroud_enabled;
+    fog_visibility_enabled = fog_shroud_enabled = 0;
+    require(Video_LockOffScreen() == 0, "Point light frame lock failed");
+    world = Video_OffScreenPtr();
+    bitmap.pixels = world;
+    std::fill_n(world, width * height, terrain_index);
+    const GRAPH_CLIP_RECT light_clip{0, 0, 240, 144};
+    visuals::record_sky({}, 0, 0, map_width() * 24, map_height() * 24, 0.);
+    visuals::record_gameplay(0);
+    atmosphere::notify_explosion_light(24, 2, 100);
+    atmosphere::notify_explosion_light(24, 215, 100);
+    visuals::capture_world(bitmap, light_clip);
+    world[100 * width + 215] = 1;
+    seq = frame.sequence;
+    require(Video_UnlockOffScreen() == 0 && Video_BlitOffScreen() == 0 && Video_FlipPages() == 0,
+            "Point light frame flip failed");
+    const auto lit = frame.pixels[0];
+    require(((lit >> 16U) & 255U) > ((pack(terrain_index, 5) >> 16U) & 255U) + 32, "Point light was not additive");
+    expect(seq, {lit, pack(1, 5), pack(terrain_index, 5), pack(terrain_index, 5)}, 1, GL_NEAREST);
+
+    SetEnhancedVisuals(false);
+    SetEnhancedVisuals(true);
+    Line_Init();
+    for (int y = 0; y < map_height(); ++y)
+        for (int x = 0; x < map_width(); ++x) map_rows()[y][x].tile_variants = 1;
+    frame.points = {{{2, 100}, {215, 100}, {190, 100}, {2, 380}}};
+    std::uint32_t dry = 0;
+    const auto effects = [&](double seconds) {
+        require(Video_LockOffScreen() == 0, "Water/smoke frame lock failed");
+        bitmap.pixels = Video_OffScreenPtr();
+        std::fill_n(bitmap.pixels, width * height, terrain_index);
+        visuals::record_sky({}, 0, 0, map_width() * 24, map_height() * 24, seconds);
+        visuals::record_gameplay(0);
+        visuals::capture_world(bitmap, light_clip);
+        bitmap.pixels[100 * width + 215] = 1;
+        const auto previous = frame.sequence;
+        require(Video_UnlockOffScreen() == 0 && Video_BlitOffScreen() == 0 && Video_FlipPages() == 0,
+                "Water/smoke frame flip failed");
+        if (seconds == 0.) dry = frame.pixels[2]; // The grade also applies to the dry world pixel.
+        expect(previous, {frame.pixels[0], pack(1, 5), dry, pack(terrain_index, 5)}, 1, GL_NEAREST);
+        return frame.pixels[0];
+    };
+    const unsigned dry_green = (effects(0.) >> 8U) & 255U;
+    for (int y = 0; y < map_height(); ++y)
+        for (int x = 0; x < 4; ++x) map_rows()[y][x].tile_variants = 0;
+    const auto first_wave = effects(0.);
+    bool animated = false;
+    unsigned peak_green = (first_wave >> 8U) & 255U;
+    for (double t = 1.; t <= 12.; ++t) {
+        const auto color = effects(t);
+        animated |= color != first_wave;
+        peak_green = std::max(peak_green, (color >> 8U) & 255U);
+    }
+    require(animated && peak_green >= dry_green + 2,
+            "Water did not animate with a visible crest over Indexed8");
+    Line_Closedown();
+    frame.points = {{{2, 100}, {215, 100}, {2, 380}, {215, 380}}};
+    fog_visibility_enabled = previous_fog;
+    fog_shroud_enabled = previous_shroud;
+    map_width() = map_height() = 0;
+    SetEnhancedVisuals(false);
+    flip(true);
+
+    palette[127] = {191, 83, 29, 0};
+    seq = frame.sequence;
     require(Video_SetPalette(palette.data(), 127, 1) == 0, "Palette update failed");
     expect(seq, expected(true, 5), 1, GL_NEAREST);
     seq = frame.sequence;
@@ -217,6 +311,91 @@ void test_shader_filters() {
     const auto read = reinterpret_cast<decltype(&glReadPixels)>(SDL_GL_GetProcAddress("glReadPixels"));
     const auto gl_error = reinterpret_cast<decltype(&glGetError)>(SDL_GL_GetProcAddress("glGetError"));
     require(read && gl_error, "Missing shader readback entry points");
+    for (const auto format : {FrameFormat::Indexed8, FrameFormat::Rgba})
+        require(world_shake_fixture::verify(context.presenter, format, h, read, gl_error),
+                "World shake changed the UI or did not move the gameplay layers together");
+    require(bloom_trail_fixture::verify(context.presenter, FrameFormat::Indexed8, h, read, gl_error),
+            "Indexed bloom or projectile trail readback failed");
+    for (const auto format : {FrameFormat::Indexed8, FrameFormat::Rgba})
+        require(blast_overlay_fixture::verify(context.presenter, format, h, read, gl_error),
+                "Detonation, scorch, ability, or atmospheric readback failed");
+
+    // Use a low palette index for bright fire and a high index for terrain.
+    // Reading the raw index as luminance would give exactly the wrong result.
+    {
+        constexpr int width = 32, height = 24;
+        constexpr Viewport smoke_view{3, 5, width, height};
+        constexpr std::uint32_t terrain = 0xFF986A64, fire = 0xFFFFEF91;
+        std::array<std::uint8_t, width * height> indices{};
+        indices.fill(240);
+        indices[10 * width + 11] = 5;
+        std::array<std::uint32_t, 256> lut{};
+        lut[240] = terrain;
+        lut[5] = fire;
+        std::array<std::uint32_t, width * height> argb{};
+        std::ranges::transform(indices, argb.begin(), [&](auto i) { return lut[i]; });
+        std::array<std::uint8_t, 24 * 16> mask{};
+        mask.fill(255);
+        constexpr std::uint8_t fog[]{0, 0};
+        constexpr SmokeQuad puff{8.5f, 7.5f, 12.f, .42f, .18f};
+        EnhancedOverlay overlay{};
+        overlay.clip = {2, 3, 24, 16};
+        overlay.mask = mask.data();
+        overlay.fog = fog;
+        overlay.fog_width = overlay.fog_height = 1;
+        overlay.smoke = {&puff, 1};
+        require(context.presenter.SetScalingFilter(ScalingFilter::Off, error), error.c_str());
+        for (const auto format : {FrameFormat::Indexed8, FrameFormat::Rgba}) {
+            require(context.presenter.AllocateFrame(width, height, false, error, format), error.c_str());
+            require(context.presenter.PrepareOverlay(overlay, error), error.c_str());
+            const bool drawn = format == FrameFormat::Indexed8
+                ? context.presenter.DrawIndexed(indices.data(), lut.data(), true, smoke_view, h, &error)
+                : context.presenter.Draw(argb.data(), smoke_view, h, &error);
+            require(drawn, error.c_str());
+            context.presenter.DrawOverlay(overlay);
+            const auto pixel = [&](int x) {
+                std::array<std::uint8_t, 4> color{};
+                read(smoke_view.x + x, h - 1 - (smoke_view.y + 10), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, color.data());
+                return color;
+            };
+            const auto bright = pixel(11);
+            require(bright[0] == 255 && bright[1] == 239 && bright[2] == 145,
+                    "Smoke covered an emissive fire texel on GLES");
+            require(pixel(9)[0] < 0x98 - 5, "Smoke did not darken nearby terrain on GLES");
+            require(gl_error() == GL_NO_ERROR, "Smoke readback produced a GLES error");
+        }
+        constexpr std::uint8_t visibility[]{0, 255, 0, 0};
+        constexpr LightQuad ring{10.5f, 7.5f, 10.f, .4f, .75f, 1.f, .8f, true, .4f, true};
+        overlay.smoke = {};
+        overlay.battlefield = {&ring, 1};
+        overlay.terrain = visibility;
+        overlay.water_width = 2;
+        overlay.water_height = 1;
+        overlay.water_origin = {-8, 0};
+        require(context.presenter.AllocateFrame(width, height, false, error, FrameFormat::Indexed8), error.c_str());
+        require(context.presenter.PrepareOverlay(overlay, error), error.c_str());
+        const auto ring_blue = [&](int x) {
+            std::array<std::uint8_t, 4> color{};
+            read(smoke_view.x + x, h - 1 - (smoke_view.y + 10), 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, color.data());
+            return color[2];
+        };
+        require(context.presenter.DrawIndexed(indices.data(), lut.data(), true, smoke_view, h, &error), error.c_str());
+        context.presenter.DrawOverlay(overlay);
+        require(ring_blue(4) == 255 && std::abs(ring_blue(5) - 202) <= 2 &&
+                    ring_blue(12) == 0x64 && ring_blue(20) == 0x64,
+                "Indexed shockwave lost its ring shape or crossed the hard fog edge");
+        auto wake = ring;
+        wake.additive = false;
+        overlay.battlefield = {&wake, 1};
+        require(context.presenter.DrawIndexed(indices.data(), lut.data(), true, smoke_view, h, &error), error.c_str());
+        context.presenter.DrawOverlay(overlay);
+        require(std::abs(ring_blue(4) - 224) <= 2, "Indexed wake did not use ordinary alpha blending");
+        overlay.battlefield = {&ring, 1};
+        mask[7 * 24 + 2] = 0;
+        require(context.presenter.DrawIndexed(indices.data(), lut.data(), true, smoke_view, h, &error), error.c_str());
+        context.presenter.DrawOverlay(overlay);
+        require(ring_blue(4) == 0x64 && gl_error() == GL_NO_ERROR, "Indexed shockwave covered a masked UI pixel");
+    }
 
     // Keep each filter selected through an Indexed8 -> RGBA allocation so the
     // other variant works even though selecting the filter compiles only one.

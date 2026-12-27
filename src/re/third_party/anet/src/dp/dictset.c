@@ -68,6 +68,8 @@ MSVC's warning level is set to 4.
 #include <string.h>
 #ifdef __MWERKS__
     #include <string.h>
+#elif defined(__APPLE__)
+    #include <stdlib.h>
 #else
     #include <malloc.h>
 #endif

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <unistd.h>
 
 namespace {
 namespace fs = std::filesystem;
@@ -48,8 +49,8 @@ int main() {
     check(SeedUserConfig(), "config seeding failed");
     check(fs::exists(conf / "TACTICS.CFG") && fs::is_directory(save),
           "portable writable roots were not seeded");
-    check(ResolveAssetPath("DARK\\DEFTXT\\UNITS.TXT", false) == units, "case-insensitive read failed");
-    check(ResolveAssetPath("tactics.cfg", true) == conf / "TACTICS.CFG", "config write route failed");
+    check(fs::equivalent(ResolveAssetPath("DARK\\DEFTXT\\UNITS.TXT", false), units), "case-insensitive read failed");
+    check(fs::equivalent(ResolveAssetPath("tactics.cfg", true), conf / "TACTICS.CFG"), "config write route failed");
     check(ResolveAssetPath("save/slot.sav", true) == save / "slot.sav", "save write route failed");
     check(ResolveAssetPath("progress.prg", true) == save / "progress.prg", "progress write route failed");
 
@@ -59,8 +60,10 @@ int main() {
     constexpr auto map = "dark/scenario/single/testmap";
     constexpr auto scenario = "dark/scenario/single/testmap/testmap.scn";
     check(ResolveAssetPath(map, true) == scenarios / "testmap", "scenario directory route failed");
-    check(ResolveAssetPath("gamedata/DARK/SCENARIO/SINGLE/testmap/testmap.scn", true) ==
-              scenarios / "testmap/testmap.scn", "prefixed scenario file route failed");
+    // Case-insensitive volumes can preserve the spelling supplied by the caller.
+    const fs::path routed = ResolveAssetPath("gamedata/DARK/SCENARIO/SINGLE/testmap/testmap.scn", true);
+    check(routed.filename() == "testmap.scn" && routed.parent_path().filename() == "testmap" &&
+              fs::equivalent(routed.parent_path().parent_path(), scenarios), "prefixed scenario file route failed");
     check(::_mkdir(map) == 0, "scenario mkdir failed");
     if (auto* file = OpenAsset(scenario, "wb")) {
         check(std::fputs("scenario", file) >= 0, "scenario write failed");

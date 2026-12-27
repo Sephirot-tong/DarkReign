@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.24)
 project(DarkReign VERSION 0.2.7 LANGUAGES C CXX)
 
 option(DARKREIGN_PORTMASTER "Build Linux/PortMaster native target" OFF)
+if(APPLE AND DARKREIGN_PORTMASTER)
+    message(FATAL_ERROR "The macOS desktop build requires DARKREIGN_PORTMASTER=OFF.")
+endif()
 
 if(CMAKE_SIZEOF_VOID_P LESS 8)
     message(FATAL_ERROR "A native 64-bit toolchain is required.")
@@ -96,6 +99,9 @@ elseif(UNIX)
         set(portmaster_sdl2_mixer darkreign-sdl2-mixer)
     elseif(CMAKE_CROSSCOMPILING OR DARKREIGN_SDL2_MIXER_INCLUDE OR DARKREIGN_SDL2_MIXER_LIBRARY)
         message(FATAL_ERROR "Provide both DARKREIGN_SDL2_MIXER_INCLUDE and DARKREIGN_SDL2_MIXER_LIBRARY.")
+    elseif(APPLE)
+        find_package(SDL2_mixer CONFIG REQUIRED)
+        set(portmaster_sdl2_mixer SDL2_mixer::SDL2_mixer)
     else()
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(SDL2_MIXER REQUIRED IMPORTED_TARGET SDL2_mixer)
@@ -207,6 +213,10 @@ find_package(OpenGL REQUIRED)
 
 else()
     add_compile_options(-Wall -Wextra -Werror -Wno-unknown-pragmas)
+    if(APPLE)
+        # The macOS SDK deprecates sprintf/vsprintf used by the legacy engine.
+        add_compile_options(-Wno-error=deprecated-declarations)
+    endif()
     set(darkreign_platform_sources src/re/platform/dk_platform_posix.cpp)
     if(DARKREIGN_PORTMASTER)
         list(APPEND darkreign_platform_sources src/re/platform/handheld_input.cpp)
@@ -223,7 +233,8 @@ set(DARKREIGN_NATIVE_SOURCES
     world/tile.cpp world/seemap.cpp world/stratmap.cpp world/fog.cpp world/grassfire.cpp world/cre.cpp world/blobs.cpp render/effects.cpp
     audio/syncstr.cpp world/region.cpp render/pixmap.cpp render/pcx.cpp render/backbuf.cpp render/display.cpp render/bmp.cpp render/palstuff.cpp
     render/video.cpp platform/video_blit.cpp platform/video_gl.cpp platform/video_gl_filters.cpp render/graph.cpp render/graph_blit.cpp render/blend.cpp render/sprite.cpp render/anim.cpp render/cursor.cpp
-    render/font.cpp render/sortdisp.cpp render/ovl.cpp audio/sound.cpp platform/audio_backend.cpp audio/gamemsg.cpp audio/codemsg.cpp platform/mouse.cpp platform/input.cpp
+    render/font.cpp render/sortdisp.cpp render/ovl.cpp render/enhanced_visuals.cpp render/enhanced_hud.cpp
+    audio/sound.cpp platform/audio_backend.cpp audio/gamemsg.cpp audio/codemsg.cpp platform/mouse.cpp platform/input.cpp
     platform/dierrno.cpp platform/dderrno.cpp platform/key.cpp platform/sdl_input.cpp sim/event.cpp sim/schedule.cpp sim/team.cpp sim/mp_teams.cpp sim/squad.cpp
     sim/damage.cpp sim/weapon.cpp sim/target.cpp render/expl.cpp render/hlthexpl.cpp render/swave.cpp render/vortex.cpp render/blip.cpp
     render/trail.cpp render/phaseeff.cpp render/plasma.cpp sim/unitid.cpp sim/partid.cpp sim/buildid.cpp sim/unitlist.cpp
@@ -316,7 +327,7 @@ target_compile_definitions(darkreign-engine PUBLIC SDL_MAIN_HANDLED)
 target_include_directories(darkreign-engine PRIVATE "${mp_table_directory}")
 set_source_files_properties(src/re/ui/shell_settings.cpp
     PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/settings-art")
-if(UNIX AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+if(UNIX AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_compile_options(darkreign-engine PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off;-fsigned-char>)
 endif()
 if(WIN32)
@@ -342,6 +353,11 @@ set(darkreign_executable darkreign)
 else()
     target_link_libraries(darkreign-engine PUBLIC
         darkreign-zlib104 ${portmaster_sdl2} ${portmaster_sdl2_mixer} darkreign-libsmacker darkreign-anet)
+    if(APPLE)
+        find_package(OpenGL REQUIRED)
+        target_link_libraries(darkreign-engine PUBLIC OpenGL::GL)
+        target_compile_definitions(darkreign-engine PUBLIC GL_SILENCE_DEPRECATION)
+    endif()
     if(DARKREIGN_PORTMASTER)
         target_compile_definitions(darkreign-engine PUBLIC DARKREIGN_PORTMASTER=1)
         add_executable(darkreign-portmaster src/re/core/dk_standalone_main.cpp)
@@ -420,6 +436,15 @@ else()
 endif()
 target_link_libraries(${darkreign_executable} PRIVATE darkreign-editor-objects)
 
+if(APPLE)
+    add_custom_target(macos-app
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_SOURCE_DIR}/tools/package_macos.py"
+            "$<TARGET_FILE:darkreign>" "${PROJECT_VERSION}"
+        DEPENDS darkreign
+        COMMENT "Packaging the local Dark Reign macOS app"
+        VERBATIM)
+endif()
+
 enable_testing()
 if(NOT DARKREIGN_PORTMASTER)
     add_executable(re-overlay-animation-tests tests/re_overlay_animation_tests.cpp)
@@ -436,6 +461,17 @@ if(NOT DARKREIGN_PORTMASTER)
         darkreign-editor-objects)
     add_test(NAME re-campaign-progress-tests COMMAND re-campaign-progress-tests "${campaign_test_exe}"
         "${CMAKE_CURRENT_BINARY_DIR}/re-campaign-progress-scratch")
+
+    add_executable(re-shell-settings-tests tests/re_shell_settings_tests.cpp)
+    target_link_libraries(re-shell-settings-tests PRIVATE darkreign-engine darkreign-instant-objects
+        darkreign-editor-objects)
+    add_test(NAME re-shell-settings-tests COMMAND re-shell-settings-tests "${campaign_test_exe}"
+        "${CMAKE_CURRENT_BINARY_DIR}/re-shell-settings-scratch")
+
+    add_executable(re-enhanced-visuals-tests tests/re_enhanced_visuals_tests.cpp)
+    target_link_libraries(re-enhanced-visuals-tests PRIVATE darkreign-engine darkreign-instant-objects
+        darkreign-editor-objects)
+    add_test(NAME re-enhanced-visuals-tests COMMAND re-enhanced-visuals-tests "${campaign_test_exe}")
 endif()
 
 add_executable(re-mp-tests tests/re_mp_tests.cpp tests/mp/recovery_cases.cpp tests/mp/loading_cases.cpp)
@@ -466,7 +502,7 @@ else()
 endif()
 if(MSVC)
     target_compile_options(re-mp-tests PRIVATE /fp:strict)
-elseif(UNIX AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+elseif(UNIX AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
     target_compile_options(re-mp-tests PRIVATE -ffp-contract=off -fsigned-char)
 endif()
 
@@ -487,7 +523,41 @@ if(UNIX AND NOT DARKREIGN_PORTMASTER)
     add_executable(re-posix-path-tests tests/re_posix_path_tests.cpp src/re/platform/dk_platform_posix.cpp)
     target_include_directories(re-posix-path-tests PRIVATE src/re)
     add_test(NAME re-posix-path-tests COMMAND re-posix-path-tests)
+endif()
 
+if(APPLE)
+    add_executable(re-gl-present-tests tests/re_gl_present_tests.cpp)
+    target_link_libraries(re-gl-present-tests PRIVATE darkreign-engine darkreign-instant-objects
+        darkreign-editor-objects)
+    add_test(NAME re-gl-present-tests COMMAND re-gl-present-tests)
+    add_test(NAME re-macos-video-test COMMAND darkreign --video-test)
+    add_executable(re-campaign-startup-tests tests/re_campaign_startup_tests.cpp)
+    target_link_libraries(re-campaign-startup-tests PRIVATE darkreign-engine darkreign-instant-objects
+        darkreign-editor-objects)
+    set(startup_missions menu-original menu t1 t2 t3 t4 m13t)
+    foreach(number RANGE 1 12)
+        if(number LESS 10)
+            set(number "0${number}")
+        endif()
+        list(APPEND startup_missions m${number}f m${number}i)
+    endforeach()
+    foreach(number RANGE 1 7)
+        list(APPEND startup_missions sh${number} fgx${number})
+    endforeach()
+    foreach(mission IN LISTS startup_missions)
+        set(scratch "${CMAKE_CURRENT_BINARY_DIR}/campaign-startup-${mission}")
+        file(MAKE_DIRECTORY "${scratch}")
+        add_test(NAME re-startup-${mission} COMMAND re-campaign-startup-tests ${mission})
+        set_tests_properties(re-startup-${mission} PROPERTIES WORKING_DIRECTORY "${scratch}"
+            ENVIRONMENT "SDL_AUDIODRIVER=dummy" TIMEOUT 30 RUN_SERIAL TRUE LABELS campaign-startup)
+    endforeach()
+    set_tests_properties(re-gl-present-tests re-macos-video-test PROPERTIES TIMEOUT 30)
+    set_tests_properties(re-overlay-animation-tests re-posix-path-tests re-gl-present-tests
+        re-macos-video-test re-mp-codec re-mp-world re-mp-window re-mp-fp re-mp-ai re-mp-math
+        PROPERTIES LABELS "macos-smoke")
+endif()
+
+if(UNIX AND NOT APPLE AND NOT DARKREIGN_PORTMASTER)
     add_executable(re-gles-indexed-tests tests/re_gles_indexed_tests.cpp)
     target_link_libraries(re-gles-indexed-tests PRIVATE darkreign-engine darkreign-instant-objects
         darkreign-editor-objects ${CMAKE_DL_LIBS})

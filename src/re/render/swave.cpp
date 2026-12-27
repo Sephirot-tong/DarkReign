@@ -11,6 +11,7 @@
 #include "render/anim.h"
 #include "render/backbuf.h"
 #include "core/dk_globals.h"
+#include "render/enhanced_visuals.h"
 #include "world/fog.h"
 #include "render/graph.h"
 #include "render/graph_blit.h"
@@ -232,6 +233,10 @@ void Swave_Construct(PROJECTILE* projectile) {
         node.y += wave->y + fixed(static_cast<int>(Random_Sync(7)) - 3);
         node.frame = static_cast<std::uint16_t>(initial_frames()[(node.lane + (wave->node_count >> 1)) % 16]);
     }
+    if (::dk::enhanced_visuals) {
+        wildlife::notify_heavy_blast(start_x, start_y, .75f);
+        atmosphere::notify_explosion_light(80, start_x, start_y);
+    }
 }
 
 void Swaves_Init() {
@@ -337,6 +342,32 @@ int swavenode_isactive(SHOCK_WAVE*, const SHOCK_WAVE_NODE* node, int check_fog) 
     if (check_fog && !Fog_Visible(clip_tile((x + 12) / 24, map_width()),
             clip_tile((y + 12) / 24, map_height()), visible_team())) return 0;
     return active;
+}
+
+std::size_t Swaves_CollectVisuals(ShockWaveVisual* output, std::size_t capacity) {
+    if (!map_rows() || map_width() <= 0 || map_height() <= 0) return 0;
+    std::size_t count = 0;
+    for (auto* wave = head(); wave && count < capacity; wave = wave->next) {
+        if (!wave->projectile || !wave->nodes) continue;
+        auto& visual = output[count++];
+        visual.id = wave->projectile->id;
+        visual.remaining = wave->remaining;
+        visual.center_x = static_cast<float>(wave->x >> 8);
+        visual.center_y = static_cast<float>(wave->y >> 8);
+        const auto dx = static_cast<float>(std::bit_cast<std::int32_t>(wave->dx));
+        const auto dy = static_cast<float>(std::bit_cast<std::int32_t>(wave->dy));
+        const float length = std::hypot(dx, dy);
+        visual.direction_x = length ? dx / length : 1.f;
+        visual.direction_y = length ? dy / length : 0.f;
+        visual.node_count = 0;
+        for (std::uint8_t i = 0; i < wave->active_nodes && visual.node_count < visual.nodes.size(); ++i) {
+            const auto* node = &wave->nodes[i];
+            if (swavenode_isactive(wave, node, 0))
+                visual.nodes[visual.node_count++] = {static_cast<float>(node->x >> 8), static_cast<float>(node->y >> 8),
+                                                    i, node->lane};
+        }
+    }
+    return count;
 }
 
 void Swaves_DrawMini(TILE_BITMAP* bitmap) {

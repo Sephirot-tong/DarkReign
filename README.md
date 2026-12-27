@@ -18,6 +18,8 @@ A C++ reconstruction of the *Dark Reign: The Future of War* and *Rise of the Sha
 
 ### Enhanced Visuals
 
+This macOS build incorporates [visual preview 5](https://github.com/DragDay7/DarkReign/commit/08b9b8e20ae52f467171768d73402b90be512f12) from the upstream `enchanced-visuals` branch. In the main menu, open **Settings → Display**, change **Enhanced Visuals** below **Brightness** to **ON**, and click **Apply**. The setting applies to both campaigns. Vehicle headlights and powered radar searchlights appear at dusk.
+
 | Enhanced Visuals OFF | Enhanced Visuals ON |
 | :---: | :---: |
 | ![First Freedom Guard mission with original lighting](images/freedom-01-night-enhanced-off.png) | ![The same scene at night with a radar searchlight and vehicle headlights](images/freedom-01-night-enhanced-on.png) |
@@ -28,7 +30,7 @@ No commercial game assets, maps, audio, or original binaries are included in thi
 
 - At startup, `dkreign-re` reads static data tables directly from the original `dkreign.exe` without executing it.
 - Both official English GOG v1.4 executables (the packed original and GOG's updated executable) are supported.
-- Running a standalone build requires `dkreign.exe`, `TACTICS.CFG`, `dark/`, `music/`, and optional `servers.dat` in the game directory (or `gamedata/` on Linux).
+- Running a standalone build requires `dkreign.exe`, `TACTICS.CFG`, `dark/`, `music/`, and optional `servers.dat` in the game directory (or `gamedata/` on Linux and macOS).
 
 ---
 
@@ -38,6 +40,10 @@ All user preferences are configured from **Game Settings** in the main menu and 
 
 - **Display:** Choose **Resolution**, **Display Mode** (Windowed / Borderless / Fullscreen), **Screen**, **Scale** (`1x`–`4x`), and **Scaling Filter** (**OFF**, **2xSaI**, **2xBRZ**, **HQ4x**).
   - Gameplay resolution adapts to the drawable size at the chosen pixel scale; menus and movies render at 640×480 and scale to fit.
+  - **Enhanced Visuals** defaults to **OFF**. Turn it on for smoother motion, weather, vehicle tracks, water spray and combat lighting. Welding sparks and a rising sweep mark construction and upgrades. Medics, mechanics, boost units and freighters each have distinct effects.
+  - With **Enhanced Visuals** on, arrows at the edge of the map view point to your forces taking fire offscreen. Pan to the hit to clear an arrow. A glint travels up the power bar, and bubbles rise through stored water. The white line marks demand. Yellow and red warn of power shortages.
+  - Wind lifts sand and snow, leaves tumble from jungle trees and small ripples spread across open water. Shock Waves split the ground and throw up debris. Temporal Rift lightning can strike units and buildings caught in the vortex. When an HQ falls, a ball of energy rises from the ruins, stretches into a beam and expands into a fireball.
+  - The desktop version adds shoreline foam, reflections and layered snowfall. At dusk, vehicle headlights and searchlights on your powered radar buildings come on. Both Imperium HQ searchlights follow their antennas through each upgrade. Amber docking lights turn cyan and pulse toward the exit while a factory builds a unit.
   - Pixel-art filters run on the GPU and apply only when upscaling (`2xBRZ` is omitted on PortMaster for performance).
   - Press `Alt+Enter` at any time to toggle borderless fullscreen.
   - CLI flags `--linear` and `--nearest` choose texture sampling when **Scaling Filter** is **OFF** (default: `--nearest`).
@@ -65,6 +71,46 @@ To build a standalone release package in `artifacts/dist/darkreign/` (`dkreign-r
 ```powershell
 py -3 -B tools/project.py package
 ```
+
+### macOS (Apple Silicon, experimental)
+
+Use Xcode Command Line Tools, native arm64 Homebrew and Python 3.11+. This build uses SDL2 and desktop OpenGL 2.1. Run the following commands from the repository root in a logged-in desktop session.
+
+```sh
+brew install cmake ninja pkgconf sdl2 sdl2_mixer
+export PKG_CONFIG_PATH="$(brew --prefix readline)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+python3 -B tools/project.py deps
+cmake -S . -B artifacts/build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build artifacts/build-macos --parallel 8
+ctest --test-dir artifacts/build-macos -L macos-smoke --output-on-failure --no-tests=error
+```
+
+The smoke tests run without game data. To repeat the window test, run `./artifacts/build-macos/dkreign-re --video-test`. It displays eight color bars, checks the uploaded texture and closes automatically.
+
+To play, place the contents of your English GOG v1.4 installation in the ignored `gog/` directory or replace `gog` below with the directory containing `dkreign.exe`. The staging tool supports both the 2015 soundtrack (tracks 02–11) and the extended layout (02–10 and 12–20). Import once, then run the executable directly on subsequent launches.
+
+```sh
+python3 -B ports/portmaster/stage_gog.py gog artifacts/build-macos/gamedata
+./artifacts/build-macos/dkreign-re
+```
+
+The executable checks for `gamedata/` in the working directory first, then beside the executable. Back up `save/`, `conf/` and any custom maps under `gamedata/dark/scenario/` before removing a build directory. This development build links to Homebrew libraries and requires a local installation of those libraries.
+
+To launch from Finder, build the local app after importing the game data. Run this command again after updating the engine.
+
+```sh
+cmake --build artifacts/build-macos --target macos-app --parallel 8
+```
+
+Double-click `artifacts/build-macos/Dark Reign.app`. Keep the app beside `gamedata/`, `conf/` and `save/` so it shares the command-line build's assets, preferences and saves. For a shortcut elsewhere, create a Finder alias. The app is signed locally for testing and depends on the Homebrew libraries above.
+
+After staging the game data, you can check both main menus and all 43 campaign maps, including the tutorials. The tests use disposable preferences and saves, open and close SDL windows automatically, and use dummy audio. They check mission initialization, text, simulation and rendering. They skip cinematics and stop before mission completion.
+
+```sh
+ctest --test-dir artifacts/build-macos -L campaign-startup --output-on-failure --no-tests=error
+```
+
+Prefix the command with `DARKREIGN_TEST_ENHANCED=1` to enable effects in the isolated test profiles and require a GPU overlay frame in each mission.
 
 ### Linux (x86_64 & ARM64)
 

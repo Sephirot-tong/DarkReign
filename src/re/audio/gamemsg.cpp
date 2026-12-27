@@ -444,11 +444,16 @@ int GameMsg_TriggerGameMsg(GAME_MSG* msg, const char* override_text, int x, int 
     return triggered;
 }
 
-GAME_MSG* GameMsg_SymToData(const char* symbol) {
+GAME_MSG* GameMsg_Find(const char* symbol) {
     assert_native(symbol != nullptr, 0x27E, original_data::str_005E2478, original_data::str_005E2470);
     for (auto* msg = game_message_head(); msg; msg = msg->next) {
         if (matches(symbol, msg->name)) return msg;
     }
+    return nullptr;
+}
+
+GAME_MSG* GameMsg_SymToData(const char* symbol) {
+    if (auto* msg = GameMsg_Find(symbol)) return msg;
     log_native(2, 0x28B, original_data::str_005E249C, original_data::str_005E24C0, symbol);
     return nullptr;
 }

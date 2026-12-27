@@ -252,7 +252,7 @@ vec3 filter_pixel(COORD_PRECISION vec2 p, vec2 q) {
 
 } // namespace
 
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
 #define DK_FILTER_GL_FUNCTIONS(X) \
     X(glCreateShader, PFNGLCREATESHADERPROC) X(glShaderSource, PFNGLSHADERSOURCEPROC) \
     X(glCompileShader, PFNGLCOMPILESHADERPROC) X(glGetShaderiv, PFNGLGETSHADERIVPROC) \
@@ -287,7 +287,7 @@ using FilterFunctions = GlesFunctions;
 #endif
 
 struct PixelFilterPrograms
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
     : FilterFunctions
 #endif
 {
@@ -350,7 +350,7 @@ GLuint CompileFilterShader(const FilterFunctions& api, GLenum kind, const char* 
 
 bool BuildPixelFilter(const FilterFunctions& api, sdl_video::ScalingFilter filter, bool indexed,
                       FilterProgram& result, std::string& error) {
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
     constexpr char vertex_source[] = R"GLSL(#version 120
 varying vec2 v_uv;
 void main() {
@@ -430,7 +430,7 @@ precision mediump float;
 
     FilterProgram built{program, api.glGetUniformLocation(program, "u_tex_size")};
     built.view_size = api.glGetUniformLocation(program, "u_view_size");
-#ifndef _WIN32
+#ifndef DK_DESKTOP_GL
     built.position = api.glGetAttribLocation(program, "a_position");
     built.uv = api.glGetAttribLocation(program, "a_uv");
 #endif
@@ -439,7 +439,7 @@ precision mediump float;
     const auto rules = filter == ScalingFilter::Hq4x ? api.glGetUniformLocation(program, "u_rules") : -1;
     if (built.tex_size < 0 || input < 0 || (indexed && palette < 0) ||
         (filter == ScalingFilter::Hq4x && (rules < 0 || built.view_size < 0))
-#ifndef _WIN32
+#ifndef DK_DESKTOP_GL
         || built.position < 0 || built.uv < 0
 #endif
     ) {
@@ -477,7 +477,7 @@ bool Presenter::SetScalingFilter(sdl_video::ScalingFilter filter, std::string& e
         error = "Scaling filter requires a current GL context";
         return false;
     }
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
     if (!PreparePixelFilter(filter, FrameFormat::Rgba, error)) return false;
 #else
     if (texture_ && !PreparePixelFilter(filter, frame_format_, error)) return false;
@@ -497,7 +497,7 @@ bool Presenter::PreparePixelFilter(sdl_video::ScalingFilter filter, FrameFormat 
             error = "Could not allocate the scaling filter cache";
             return false;
         }
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
         if (!filters->Load(error)) {
             delete filters;
             return false;
@@ -505,7 +505,7 @@ bool Presenter::PreparePixelFilter(sdl_video::ScalingFilter filter, FrameFormat 
 #endif
         pixel_filters_ = filters;
     }
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
     const auto& api = *pixel_filters_;
 #else
     const auto& api = *gles_;
@@ -528,7 +528,7 @@ bool Presenter::PreparePixelFilter(sdl_video::ScalingFilter filter, FrameFormat 
 
 void Presenter::UpdateFrameSampling() {
     if (!texture_ || SDL_GL_GetCurrentContext() != context_) return;
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
     if (!pixel_filters_) return;
     const auto& api = *pixel_filters_;
 #else
@@ -545,7 +545,7 @@ const FilterProgram* Presenter::UsePixelFilter(Viewport viewport, FrameFormat fo
     if (!pixel_filters_ || scaling_filter_ == sdl_video::ScalingFilter::Off ||
         (viewport.w <= width_ && viewport.h <= height_))
         return nullptr;
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
     const auto& api = *pixel_filters_;
 #else
     const auto& api = *gles_;
@@ -565,7 +565,7 @@ const FilterProgram* Presenter::UsePixelFilter(Viewport viewport, FrameFormat fo
     return &program;
 }
 
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
 void Presenter::ActivateSourceTexture() const {
     if (pixel_filters_) pixel_filters_->glActiveTexture(GL_TEXTURE0);
 }
@@ -577,7 +577,7 @@ void Presenter::FinishPixelFilter() const {
 
 void Presenter::ReleasePixelFilters(bool context_current) noexcept {
     if (pixel_filters_ && context_current) {
-#ifdef _WIN32
+#ifdef DK_DESKTOP_GL
         const auto& api = *pixel_filters_;
 #else
         const auto& api = *gles_;

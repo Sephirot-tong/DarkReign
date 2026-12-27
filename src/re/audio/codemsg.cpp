@@ -36,9 +36,12 @@ static_assert(sizeof(message_symbols) / sizeof(*message_symbols) == sizeof(code_
 } // namespace
 
 void CodeMsg_SetMessages() {
-    const auto lookup = &::dk::GameMsg_SymToData;
     std::size_t index = 0;
     for (const auto symbol : message_symbols) {
+        // GamemsEx.txt defines EMP, power spikes, speed changes and map flags.
+        // Original scenarios can supply their own, but need not define them.
+        const bool expansion_only = (index >= 71 && index <= 78) || index == 97 || index == 98;
+        const auto lookup = expansion_only && !g_active_expansion_rules ? GameMsg_Find : GameMsg_SymToData;
         code_messages()[index++] = lookup(symbol);
     }
 }

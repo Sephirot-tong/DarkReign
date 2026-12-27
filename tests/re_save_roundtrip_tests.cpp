@@ -72,7 +72,8 @@ struct Unit { std::int32_t hp; float speed; Building* home; Order* orders; };
 void round_trip() {
     std::array<Unit, 2> units{};
     Building home{"Command", &units[1]};
-    std::array<Order, 2> orders{{{5, &units[1], &orders[1]}, {2, nullptr, nullptr}}};
+    std::array<Order, 2> orders{{{5, &units[1], nullptr}, {2, nullptr, nullptr}}};
+    orders[0].next = &orders[1];
     units = {{{-10, 1.25F, &home, orders.data()}, {200, -0.0F, &home, nullptr}}};
     dk::SaveWriter writer(0x04030201);
     CHECK(writer.register_object(unit, &units[0]) == 1);

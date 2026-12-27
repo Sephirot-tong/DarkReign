@@ -23,6 +23,7 @@ int GameMsg_ParseCreateBlip(TextfileParser* parser, GAME_MSG* msg, int form);
 int GameMsg_ParseCreateMsg(TextfileParser* parser, const char* symbol);
 int GameMsg_ParseCommandFile(TextfileParser* parser);
 int GameMsg_TriggerGameMsg(GAME_MSG* msg, const char* override_text, int x, int y);
+GAME_MSG* GameMsg_Find(const char* symbol);
 GAME_MSG* GameMsg_SymToData(const char* symbol);
 int GameMsg_TriggerStd(GAME_MSG* msg);
 int GameMsg_TriggerVar(GAME_MSG* msg, ...);

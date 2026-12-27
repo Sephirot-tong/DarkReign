@@ -21,9 +21,7 @@
 #include <cstring>
 #ifdef _WIN32
 #include <io.h>
-#endif
 #include <malloc.h>
-#ifdef _WIN32
 #include <mmsystem.h>
 #endif
 

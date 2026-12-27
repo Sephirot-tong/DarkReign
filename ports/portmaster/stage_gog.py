@@ -19,17 +19,20 @@ ROOT_FILES = ("dkreign.exe", "TACTICS.CFG")
 # Accept these only when validating an existing stage before replacing it.
 LEGACY_ROOT_FILES = ("LAYOUT.CFG", "default.ldl", "language.ldl", "string.ldl", "string_e.ldl")
 TOP_LEVEL_NAMES = {name.lower(): name for name in (*ROOT_FILES, "dark", "music")}
+EXPANSION_TEXT = "dark/local/mlstrnex.cfg"
 REQUIRED = (
     *ROOT_FILES, *project.NATIVE_REQUIRED_DATA, "dark/packmnex.cfg", "dark/sndfx/soundsex.ftg",
+    EXPANSION_TEXT, "dark/local/gamemsex.txt",
     *(f"dark/deftxtex/{name}.txt" for name in
       ("animate", "build", "damage", "general", "overlay", "ovleff", "trneff", "units", "weapon")),
     *(f"dark/scenario/fixed/{mission}/{mission}.{suffix}"
       for mission in project.STOCK_MISSIONS for suffix in ("map", "scn")),
-    *(f"music/track{number:02}.ogg" for number in (*range(2, 11), *range(12, 21))),
 )
+GOG_2015_TRACKS = frozenset(f"music/track{n:02}.ogg" for n in range(2, 12))
+GOG_EXTENDED_TRACKS = tuple(f"music/track{n:02}.ogg" for n in (*range(2, 11), *range(12, 21)))
 
 
-def asset_index(root, *, strict, packed_exe=None, root_files=ROOT_FILES):
+def asset_index(root, *, strict, packed_exe=None, root_files=ROOT_FILES, previous_stage=False):
     project.plain_metadata(root, stat.S_ISDIR)
     paths = {}
     spellings = {}
@@ -45,7 +48,24 @@ def asset_index(root, *, strict, packed_exe=None, root_files=ROOT_FILES):
         project.plain_metadata(packed_exe, stat.S_ISREG)
         paths["dkreign.exe"] = packed_exe
 
-    for name in REQUIRED:
+    # The 2015 GOG launcher swaps two edition-specific files, each with one
+    # blank campaign button. Its original table contains both labels.
+    launcher = paths.get("dark/local/mlstrnex/main/mlstrnex.cfg")
+    if not strict and launcher and EXPANSION_TEXT not in paths:
+        local = launcher.parents[2]
+        originals = [p for p in local.iterdir() if p.name.lower() == "mlstrnex.bak"]
+        if len(originals) != 1:
+            raise RuntimeError(f"Expected one original MlstrnEx.bak in {local}")
+        project.plain_metadata(originals[0], stat.S_ISREG)
+        paths[EXPANSION_TEXT] = originals[0]
+
+    # The 2015 English installer lists exactly tracks 02–11 in its GOG manifest.
+    # A partial extended soundtrack must not be mistaken for that layout.
+    tracks = {name for name in paths if name.startswith("music/")}
+    required_tracks = GOG_2015_TRACKS if tracks == GOG_2015_TRACKS else GOG_EXTENDED_TRACKS
+    for name in (*REQUIRED, *required_tracks):
+        if previous_stage and name == EXPANSION_TEXT and launcher and name not in paths:
+            continue  # Older imports included only the launcher's main variant.
         path = paths.get(name.lower())
         if path is None or not path.stat().st_size:
             raise RuntimeError(f"Missing or empty GOG asset: {root / name}")
@@ -80,7 +100,7 @@ def stage(source, destination, *, packed_exe=None):
     if previous.exists() or previous.is_symlink():
         raise RuntimeError(f"Previous stage preserved at {previous}; inspect it before restaging.")
     if destination.exists() or destination.is_symlink():
-        asset_index(destination, strict=True, root_files=(*ROOT_FILES, *LEGACY_ROOT_FILES))
+        asset_index(destination, strict=True, root_files=(*ROOT_FILES, *LEGACY_ROOT_FILES), previous_stage=True)
     with tempfile.TemporaryDirectory(prefix=".stage-", dir=destination.parent) as temporary:
         fresh = Path(temporary) / "gamedata"
         fresh.mkdir()
@@ -90,6 +110,8 @@ def stage(source, destination, *, packed_exe=None):
             else:
                 top, *rest = path.relative_to(source).parts
                 target = fresh.joinpath(TOP_LEVEL_NAMES[top.lower()], *rest)
+                if key == EXPANSION_TEXT and path.suffix.lower() == ".bak":
+                    target = target.with_name("MlstrnEx.cfg")
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
         staged = asset_index(fresh, strict=True)

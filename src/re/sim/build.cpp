@@ -5,6 +5,7 @@
 #include "sim/ap.h"
 #include "core/debug.h"
 #include "render/effects.h"
+#include "render/enhanced_visuals.h"
 #include "core/error.h"
 #include "ui/igievnt.h"
 #include "core/linklist.h"
@@ -1645,6 +1646,8 @@ BUILDING* Build_FindNearestOneOfType(const BUILDING_TYPE* type, int team, int x,
 
 void Build_DoDamaged(BUILDING* building, int hp) {
     const int max_hp = building->type->max_hp;
+    if (::dk::enhanced_visuals && building->hp > 0 && hp <= 0)
+        atmosphere::notify_building_destroyed(*building);
     const int previous = max_hp ? multiply(building->hp, 100) / max_hp : 0;
     require(building != nullptr, 0x47A, original_data::str_005FADE8, original_data::str_005FADE4);
     building->hp = (std::max)(0, (std::min)(hp, max_hp));

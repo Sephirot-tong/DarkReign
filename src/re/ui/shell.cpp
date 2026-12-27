@@ -615,15 +615,20 @@ void shellScenarioSet(int mission, int campaign) {
     const auto format = &std::sprintf;
     char lookup[64]{};
     const char* key = lookup;
-    if (shell_progress.campaign_selection == 221) {
-        format(lookup, original_data::str_0060D4D4, static_cast<int>(static_cast<unsigned>(shell_progress.mission_selection) - 203U));
-    } else if (shell_progress.campaign_selection == 222) {
-        format(lookup, original_data::str_0060D4E8, static_cast<int>(static_cast<unsigned>(shell_progress.mission_selection) - 203U));
+    if (shell_progress.campaign_selection == 221 || shell_progress.campaign_selection == 222) {
+        const bool shadowhand = shell_progress.campaign_selection == 221;
+        const auto mission_number = shell_progress.mission_selection - 203;
+        format(lookup, shadowhand ? original_data::str_0060D4D4 : original_data::str_0060D4E8, mission_number);
+        // Some GOG tables use SS_SHADOWHAND_1 instead of SS_SHADOWHAND_01.
+        if (MLString_KeyLookup(lookup, shell_progress.scenario_title, 63, 0)) return;
+        std::snprintf(lookup, sizeof(lookup), "%s%d", shadowhand ? "SS_SHADOWHAND_" : "SS_XENITE_", mission_number);
     } else {
         constexpr const char* titles[]{original_data::str_0060D4F8, original_data::str_0060D50C, original_data::str_0060D520, original_data::str_0060D538};
         const auto index = static_cast<unsigned>(shell_progress.mission_selection) - 200U;
         if (index < 4) key = titles[index];
         else format(lookup, original_data::str_0060D550, static_cast<int>(static_cast<unsigned>(shell_progress.mission_selection) - 203U));
+        // The English GOG table only names missions 1–12. Use the finale's campaign label if needed.
+        if (index == 16 && !MLString_KeyLookupPtrDef(key, 0, nullptr)) key = "SS_MISSION_PROGRESSION_16";
     }
     MLString_KeyLookup(key, shell_progress.scenario_title, 63, 1);
 }
